@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emotion Recognition</title>
+<style>
+body{font-family:Verdana,sans-serif;background:#eef1f8;color:#1d2440;max-width:720px;margin:auto;padding:20px}
+button,input{font:inherit;margin:4px 4px 4px 0;padding:8px 12px}
+canvas{width:100%;background:#1d2440;border-radius:6px}
+.row{display:grid;grid-template-columns:80px 1fr 56px;gap:8px;margin:5px 0}
+meter{width:100%;height:18px}
+</style>
+</head>
+<body>
+<h1>Emotion Recognition</h1>
+<p>Photo upload karo ya webcam chalu karo.</p>
+<input type="file" id="file" accept="image/*">
+<button id="start">Start webcam</button>
+<button id="stop">Stop webcam</button>
+<canvas id="view" width="640" height="360"></canvas>
+<h2 id="status" aria-live="polite">Waiting for image</h2>
+<div id="bars"></div>
+<h3>Session analysis</h3>
+<p id="summary">Abhi koi result nahi.</p>
+<video id="video" autoplay playsinline muted hidden></video>
+<script>
+const $ = id => document.getElementById(id);
+const view = $("view"), ctx = view.getContext("2d"), video = $("video");
+const shot = document.createElement("canvas");
+let stream = null, run = 0, counts = {};
+
+function capture(src, w, h) {
+  shot.width = w; shot.height = h;
+  shot.getContext("2d").drawImage(src, 0, 0, w, h);
+}
+
+async function analyse() {
+  const blob = await new Promise(r => shot.toBlob(r, "image/jpeg", 0.9));
+  const body = new FormData();
+  body.append("image", blob, "frame.jpg");
+  const res = await fetch("/predict", {method: "POST", body});
+  const data = await res.json();
+  if (!res.ok) { $("status").textContent = data.error; return; }
+  view.width = shot.width; view.height = shot.height;
+  ctx.drawImage(shot, 0, 0);
+  ctx.lineWidth = 3; ctx.strokeStyle = ctx.fillStyle = "#ffd23f";
+  ctx.font = "20px Verdana";
+  data.faces.forEach(f => {
+    const [x, y, w, h] = f.box;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillText(f.emotion + " " + f.confidence + "%", x, Math.max(y - 8, 20));
+    counts[f.emotion] = (counts[f.emotion] || 0) + 1;
+  });
+  const first = data.faces[0];
+  $("status").textContent = first ? first.emotion + " (" + first.confidence + "%)" : "Koi face nahi mila";
+  $("bars").innerHTML = first ? Object.entries(first.all).map(([e, p]) =>
+    `<div class="row"><span>${e}</span><meter max="100" value="${p}"></meter><span>${p}%</span></div>`).join("") : "";
+  const summary = Object.entries(counts).map(([e, n]) => e + ": " + n).join(", ");
+  if (summary) $("summary").textContent = summary;
+}
+
+function stop() {
+  run++;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+
+$("file").onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  stop(); counts = {};
+  const img = new Image();
+  img.onload = () => {
+    const s = Math.min(1, 960 / img.width);
+    capture(img, Math.round(img.width * s), Math.round(img.height * s));
+    analyse();
+  };
+  img.src = URL.createObjectURL(file);
+};
+
+$("start").onclick = async () => {
+  stop(); counts = {};
+  const mine = run;
+  try { stream = await navigator.mediaDevices.getUserMedia({video: true}); }
+  catch { $("status").textContent = "Camera permission allow karo"; return; }
+  video.srcObject = stream;
+  await video.play();
+  while (mine === run) {
+    capture(video, video.videoWidth, video.videoHeight);
+    await analyse();
+    await new Promise(r => setTimeout(r, 500));
+  }
+};
+$("stop").onclick = stop;
+</script>
+</body>
+</html>
